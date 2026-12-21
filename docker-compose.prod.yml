@@ -1,0 +1,11 @@
+# Сервер: docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+# Нужны переменные DOMAIN (и при желании HTTPS_PORT) — см. .env.example и README.
+services:
+  web:
+    ports: !override
+      - "${HTTPS_PORT:-8443}:443"
+    environment:
+      DOMAIN: ${DOMAIN:?DOMAIN is required}
+    volumes:
+      - ./deploy/nginx/ssl.conf.template:/etc/nginx/templates/ssl.conf.template:ro
+      - ./certs:/etc/letsencrypt:ro

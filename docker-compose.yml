@@ -1,0 +1,16 @@
+# Локально: docker compose up --build  →  http://localhost:8080
+name: order-cabinet
+
+services:
+  api:
+    build: ./backend
+    restart: unless-stopped
+
+  web:
+    build: ./frontend
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "${WEB_PORT:-8080}:80"
