@@ -4,8 +4,8 @@
 
 > Все реквизиты и документы учебные. Счёт не предназначен для оплаты.
 
-- **Демо:** _ссылка появится после публикации_
-- **API (Swagger):** `/docs` на бэкенде
+- **Демо:** https://order-cabinet.167-86-78-150.sslip.io:8443
+- **API (Swagger):** https://order-cabinet.167-86-78-150.sslip.io:8443/docs
 
 ## Стек и почему он
 
@@ -13,6 +13,7 @@
 |---|---|---|
 | Фронтенд | React 19, TypeScript, Vite, Tailwind CSS 4 | React привычен для такого интерфейса. TypeScript описывает ответ API, и ошибки в полях и суммах ловятся при сборке. Vite быстро собирает статику. Tailwind позволяет быстро сделать адаптивную вёрстку без UI-кита |
 | Бэкенд | Python 3.12, FastAPI, Pydantic 2, uv | Небольшой типизированный API с валидацией данных и Swagger «из коробки». uv даёт воспроизводимое окружение (`uv.lock`) |
+| Инфраструктура | Docker Compose, nginx, Let's Encrypt | Одна команда поднимает всё локально и на сервере; nginx раздаёт статику и терминирует TLS |
 | Тесты | pytest, Vitest | Проверяют то, где цена ошибки выше всего: суммы, логику статусов, скачивание счёта, форматирование денег |
 
 Деньги везде хранятся в **копейках целыми числами**, а в рубли переводятся только при выводе через `Intl.NumberFormat('ru-RU')`. Так не бывает ошибок округления float.
@@ -111,6 +112,10 @@ frontend/
   src/lib/            Типы ответа API, клиент API, форматирование денег (+ тесты)
   src/components/     Карточки статуса, суммы, позиций, реквизитов; демо-панель
   src/App.tsx         Загрузка данных, состояние сценария в URL, раскладка страницы
+  nginx/              Конфиг nginx для контейнера web
+deploy/nginx/         HTTPS-конфиг для сервера
+docker-compose.yml        Локальный запуск (HTTP)
+docker-compose.prod.yml   Надстройка для сервера (HTTPS, сертификаты)
 ```
 
 **Где живёт логика статусов.** Тексты статусов и подсказки «что делать дальше» формирует бэкенд, фронтенд их только отрисовывает. Так правила хранятся в одном месте, и в реальной системе их можно менять без релиза фронтенда.
@@ -126,9 +131,49 @@ frontend/
 | GET | `/api/orders/{number}?scenario=…` | Заявка: этап, оплата, следующее действие, позиции, итог |
 | GET | `/api/orders/{number}/invoice` | PDF-счёт (скачивание) |
 
+## Запуск в Docker
+
+```bash
+docker compose up --build        # → http://localhost:8080 (порт меняется через WEB_PORT)
+```
+
+Два контейнера:
+- `api` — FastAPI (uvicorn), наружу не публикуется;
+- `web` — nginx: раздаёт собранный фронтенд и проксирует `/api`, `/docs` на `api`. Фронт и API на одном домене, поэтому CORS не нужен.
+
 ## Публикация
 
-_Раздел дополняется после деплоя._
+Демо работает на VPS (Ubuntu 24.04, Docker) по адресу `https://order-cabinet.167-86-78-150.sslip.io:8443`.
+
+- **Домен.** [sslip.io](https://sslip.io) резолвит имя вида `*.167-86-78-150.sslip.io` в IP `167.86.78.150`, поэтому собственный домен и настройка DNS не нужны.
+- **Порт 8443.** Порты 80 и 443 на сервере заняты другими проектами, поэтому приложение слушает свой порт и не трогает чужие конфиги.
+- **HTTPS.** Сертификат Let's Encrypt. Его выдают через HTTP-01: проверочный файл кладётся в webroot, который nginx сервера уже отдаёт по `/.well-known/acme-challenge/`. TLS терминирует nginx в контейнере `web` (`deploy/nginx/ssl.conf.template`).
+
+Шаги (на сервере, из-под root):
+
+```bash
+# 1. Код
+git clone https://github.com/NurgazievichR/order-cabinet.git /opt/order-cabinet
+cd /opt/order-cabinet
+cp .env.example .env              # DOMAIN и HTTPS_PORT
+
+# 2. Сертификат (webroot = каталог, который nginx на :80 отдаёт по /.well-known/acme-challenge/)
+docker run --rm \
+  -v /opt/order-cabinet/certs:/etc/letsencrypt \
+  -v /var/www/certbot:/var/www/certbot \
+  certbot/certbot certonly --webroot -w /var/www/certbot \
+  -d order-cabinet.167-86-78-150.sslip.io \
+  --agree-tos --register-unsafely-without-email --non-interactive
+
+# 3. Запуск
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+```
+
+Обновление: `git pull && docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build`.
+
+Продление сертификата (раз в ~60 дней): та же команда certbot, но с `renew` вместо `certonly …`. После неё: `docker compose … exec web nginx -s reload`.
+
+На другом сервере достаточно поменять `DOMAIN` в `.env` и путь webroot. Если порты 80 и 443 свободны, можно поставить `HTTPS_PORT=443`.
 
 ## Как это выглядело бы в продакшене (предложение)
 
